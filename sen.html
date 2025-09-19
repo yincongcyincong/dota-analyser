@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Dota 2 眼位可视化</title>
+    <style>
+        body { font-family: Arial, sans-serif; }
+        #controls { margin-top: 10px; }
+        #map {width: 512px; height: 512px;
+            background: url('./map.png') no-repeat center/cover;
+            border: 1px solid #ccc; margin-top: 150px; margin-left: 250px;}
+        .ward { position: absolute; width: 10px; height: 10px; border-radius: 50%; cursor: pointer; }
+        .tooltip { position: absolute; background: rgba(0,0,0,0.8); color: white; padding: 4px 8px; border-radius: 4px; pointer-events: none; font-size: 12px; display: none; }
+    </style>
+</head>
+<body>
+
+<h1>Dota 2 眼位可视化</h1>
+<div id="controls">
+    <input type="text" id="matchIds" placeholder="输入 match_id，用逗号分隔" style="width: 250px;">
+    <select id="teamSelect">
+        <option value="all">全部</option>
+        <option value="radiant">天辉</option>
+        <option value="dire">夜魇</option>
+    </select>
+    <input type="number" id="timeStart" placeholder="开始分钟" style="width: 80px;">
+    <input type="number" id="timeEnd" placeholder="结束分钟" style="width: 80px;">
+    <button onclick="loadMatches()">加载比赛</button>
+</div>
+
+<div id="map"></div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+    let allWards = [];
+
+    // 格式化时间，支持负值
+    function formatTime(timeSec) {
+        const sign = timeSec < 0 ? '-' : '';
+        const absTime = Math.abs(timeSec);
+        const minutes = Math.floor(absTime / 60);
+        const seconds = Math.floor(absTime % 60);
+        return `${sign}${minutes}:${seconds.toString().padStart(2, '0')}`;
+    }
+
+    async function loadMatches() {
+        const matchInput = document.getElementById('matchIds').value;
+        const matchIds = matchInput.split(',').map(m => m.trim());
+        allWards = [];
+
+        for (const matchId of matchIds) {
+            try {
+                const res = await fetch(`https://api.opendota.com/api/matches/${matchId}`);
+                const data = await res.json();
+
+                data.players.forEach(player => {
+                    // obs_log (Observer)
+                    const obs_logs = player.obs_log || [];
+                    obs_logs.forEach(log => {
+                        allWards.push({
+                            match_id: matchId,
+                            hero_id: player.hero_id,
+                            player_slot: player.player_slot,
+                            team: (player.player_slot < 5) ? 'radiant' : 'dire',
+                            type: 'Observer',
+                            time: log.time,
+                            x: log.x,
+                            y: log.y
+                        });
+                    });
+
+                    // sen_log (Sentry)
+                    const sen_logs = player.sen_log || [];
+                    sen_logs.forEach(log => {
+                        allWards.push({
+                            match_id: matchId,
+                            hero_id: player.hero_id,
+                            player_slot: player.player_slot,
+                            team: (player.player_slot < 5) ? 'radiant' : 'dire',
+                            type: 'Sentry',
+                            time: log.time,
+                            x: log.x,
+                            y: log.y
+                        });
+                    });
+                });
+            } catch (e) {
+                console.error('加载 match_id 失败:', matchId, e);
+            }
+        }
+
+        renderMap();
+    }
+
+    function renderMap() {
+        const map = document.getElementById('map');
+        map.innerHTML = ''; // 清空地图
+        const tooltip = document.getElementById('tooltip');
+
+        const selectedTeam = document.getElementById('teamSelect').value;
+        const startMinute = parseInt(document.getElementById('timeStart').value) || -999;
+        const endMinute = parseInt(document.getElementById('timeEnd').value) || 999;
+
+        const typeColor = { 'radiant': 'lime', 'dire': 'red' };
+
+        allWards.forEach(ward => {
+            const wardMinute = ward.time / 60;
+            if (wardMinute < startMinute || wardMinute >= endMinute) return;
+            if (selectedTeam !== 'all' && ward.team !== selectedTeam) return;
+
+            const wardEl = document.createElement('div');
+            wardEl.className = 'ward';
+            wardEl.style.backgroundColor = typeColor[ward.team];
+
+            // 坐标转换：OpenDota y 0~255 → 地图左上角为0，右下角为1024，翻转 y 坐标
+            wardEl.style.left = `${ward.x / 255 * 1024}px`;
+            wardEl.style.top = `${1024 - (ward.y / 255 * 1024)}px`;
+
+            wardEl.addEventListener('mouseenter', (e) => {
+                tooltip.style.display = 'block';
+                tooltip.style.left = (e.pageX + 10) + 'px';
+                tooltip.style.top = (e.pageY + 10) + 'px';
+                tooltip.innerHTML = `
+                Match: ${ward.match_id} <br>
+                Time: ${formatTime(ward.time)} <br>
+                Hero ID: ${ward.hero_id} <br>
+                Player Slot: ${ward.player_slot} <br>
+                Team: ${ward.team} <br>
+                Type: ${ward.type}
+            `;
+            });
+
+            wardEl.addEventListener('mouseleave', () => {
+                tooltip.style.display = 'none';
+            });
+
+            map.appendChild(wardEl);
+        });
+    }
+
+    // 阵营或时间段改变时刷新
+    document.getElementById('teamSelect').addEventListener('change', renderMap);
+    document.getElementById('timeStart').addEventListener('input', renderMap);
+    document.getElementById('timeEnd').addEventListener('input', renderMap);
+</script>
+
+</body>
+</html>
